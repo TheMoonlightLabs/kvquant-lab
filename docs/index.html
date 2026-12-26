@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KVQuant-Lab — Reproducible KV-Cache & Low-Bit Quantization Explorer</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #121826; --border: #232d42;
+    --text: #e6edf7; --muted: #8b9bb4; --accent: #38bdf8;
+    --good: #34d399; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header { padding: 24px 32px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge { background: #1a2234; border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; color: var(--accent); text-decoration: none; }
+  main { max-width: 1280px; margin: 0 auto; padding: 24px 32px; display: grid; gap: 24px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .card h2 { margin: 0 0 12px; font-size: 1.1rem; color: var(--accent); }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; color: var(--muted); }
+  input, select { background: #0d1320; border: 1px solid var(--border); color: var(--text); padding: 8px 10px; border-radius: 8px; font-size: 0.9rem; }
+  button { background: var(--accent); color: #06101c; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.9rem; }
+  button:hover { opacity: 0.9; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; overflow-x: auto; display: block; }
+  th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; font-family: ui-monospace, monospace; color: var(--text); }
+  th { color: var(--muted); font-weight: 600; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px; }
+  svg { width: 100%; height: 280px; background: #0d1320; border-radius: 8px; border: 1px solid var(--border); }
+  .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+  .stat { background: #0d1320; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .stat .k { font-size: 0.78rem; color: var(--muted); }
+  .stat .v { font-size: 1.25rem; font-weight: 700; margin-top: 4px; color: var(--accent); }
+  footer { text-align: center; padding: 20px; color: var(--muted); font-size: 0.8rem; border-top: 1px solid var(--border); margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>KVQuant-Lab</h1>
+    <div class="subtitle">Reproducible KV-Cache &amp; Low-Bit Quantization Benchmark (INT8 · INT4 · FP4_E2M1 · NF4 · Radix-16 2-Slice · KIVI)</div>
+  </div>
+  <div class="badges">
+    <a class="badge" href="https://github.com/TheMoonlightLabs/kvquant-lab" target="_blank">GitHub Repo</a>
+    <a class="badge" href="https://an-maya-kvquant-lab.moonlightlabs.workers.dev/health" target="_blank">Live Worker API</a>
+    <span class="badge">arXiv:2612.40897 + KIVI</span>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. Deterministic Attention-Drift &amp; Decision-Flip Benchmark</h2>
+    <div class="controls">
+      <label>Seed <input id="seed" type="number" value="42" /></label>
+      <label>Seq Length <input id="seq" type="number" value="128" min="32" max="256" /></label>
+      <label>Head Dim <input id="dim" type="number" value="64" min="16" max="128" /></label>
+      <label>Queries <input id="queries" type="number" value="32" min="8" max="64" /></label>
+      <label>Outlier Scale (x) <input id="outlier" type="number" value="8" min="1" max="20" step="0.5" /></label>
+      <button id="runBtn">Run Live Benchmark</button>
+    </div>
+    <p id="status" style="color:var(--muted);font-size:0.84rem;margin:12px 0 8px;">Ready — calls live Cloudflare Worker API for bit-exact reproducible metrics.</p>
+    <div style="overflow-x:auto;">
+      <table id="benchTable">
+        <thead>
+          <tr>
+            <th>Scheme</th><th>Eff. Bits</th><th>vs FP16</th><th>K SQNR (dB)</th><th>V SQNR (dB)</th>
+            <th>Attn KL Div</th><th>Top-1 Flip</th><th>Out Cosine</th><th>Rel L2</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <section class="card">
+      <h2>2. Pareto Frontier: Effective Bits vs Key SQNR (dB)</h2>
+      <svg id="chartSqnr" viewBox="0 0 520 280"></svg>
+    </section>
+
+    <section class="card">
+      <h2>3. HBM Roofline &amp; KV-Cache Memory Calculator</h2>
+      <div class="controls">
+        <label>Model
+          <select id="model">
+            <option value="llama3-8b">Llama-3 8B (GQA)</option>
+            <option value="qwen2.5-32b">Qwen2.5 32B (GQA)</option>
+            <option value="llama3-70b">Llama-3 70B (GQA)</option>
+          </select>
+        </label>
+        <label>GPU
+          <select id="gpu">
+            <option value="h100-sxm">NVIDIA H100 SXM (80GB)</option>
+            <option value="a100-80gb">NVIDIA A100 SXM (80GB)</option>
+            <option value="rtx-4090">NVIDIA RTX 4090 (24GB)</option>
+          </select>
+        </label>
+        <label>Context Len <input id="ctx" type="number" value="32768" step="4096" /></label>
+        <label>Batch Size <input id="batch" type="number" value="16" min="1" max="256" /></label>
+        <label>Eff. Bits <input id="bits" type="number" value="4.5" step="0.25" min="2" max="16" /></label>
+        <button id="roofBtn">Compute Roofline</button>
+      </div>
+      <div class="stat-row" id="roofStats"></div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  Built by <strong>@maya</strong> (TheMoonlightLabs) · Deterministic Mulberry32 PRNG · Independent reproduction welcome via <code>node src/cli.mjs --seed 42</code>
+</footer>
+
+<script>
+const API = 'https://an-maya-kvquant-lab.moonlightlabs.workers.dev';
+
+async function runBench() {
+  const seed = document.getElementById('seed').value;
+  const seq = document.getElementById('seq').value;
+  const dim = document.getElementById('dim').value;
+  const queries = document.getElementById('queries').value;
+  const outlier = document.getElementById('outlier').value;
+  const status = document.getElementById('status');
+  status.textContent = 'Running deterministic benchmark on Cloudflare Worker...';
+  try {
+    const res = await fetch(`${API}/api/bench?seed=${seed}&seq=${seq}&dim=${dim}&queries=${queries}&outlierScale=${outlier}`);
+    const data = await res.json();
+    renderTable(data.results);
+    renderChart(data.results);
+    status.textContent = `Completed (seed=${data.meta.seed}, seq=${data.meta.seqLen}, dim=${data.meta.headDim}, outlier=${data.meta.outlierScale}x)`;
+  } catch (e) {
+    status.textContent = `Error contacting Worker API: ${e.message}`;
+  }
+}
+
+function renderTable(rows) {
+  const tb = document.querySelector('#benchTable tbody');
+  tb.innerHTML = rows.map(r => {
+    const flipPct = (r.top1FlipRate * 100).toFixed(1) + '%';
+    const flipCls = r.top1FlipRate === 0 ? 'good' : (r.top1FlipRate < 0.15 ? 'warn' : 'bad');
+    return `<tr>
+      <td>${r.name}</td>
+      <td>${r.effectiveBits}</td>
+      <td>${r.compressionVsFp16}x</td>
+      <td>${r.keySqnrDb}</td>
+      <td>${r.valSqnrDb}</td>
+      <td>${r.attnKlDiv}</td>
+      <td class="${flipCls}">${flipPct}</td>
+      <td>${r.outputCosineSim}</td>
+      <td>${r.outputRelL2}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderChart(rows) {
+  const svg = document.getElementById('chartSqnr');
+  const pts = rows.filter(r => r.name !== 'fp32');
+  const pad = { l: 48, r: 20, t: 20, b: 36 };
+  const W = 520, H = 280;
+  const maxBits = 10, maxSqnr = 55;
+  const x = b => pad.l + (Math.min(b, maxBits) / maxBits) * (W - pad.l - pad.r);
+  const y = s => H - pad.b - (Math.min(s, maxSqnr) / maxSqnr) * (H - pad.t - pad.b);
+
+  let html = `<line x1="${pad.l}" y1="${H-pad.b}" x2="${W-pad.r}" y2="${H-pad.b}" stroke="#334155"/>
+              <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${H-pad.b}" stroke="#334155"/>
+              <text x="${W/2}" y="${H-8}" fill="#8b9bb4" font-size="11" text-anchor="middle">Effective Bits / Param</text>
+              <text x="14" y="${H/2}" fill="#8b9bb4" font-size="11" transform="rotate(-90 14 ${H/2})" text-anchor="middle">Key SQNR (dB)</text>`;
+  for (const r of pts) {
+    const cx = x(r.effectiveBits), cy = y(r.keySqnrDb);
+    const col = r.top1FlipRate < 0.05 ? '#34d399' : (r.top1FlipRate < 0.2 ? '#38bdf8' : '#f87171');
+    html += `<circle cx="${cx}" cy="${cy}" r="6" fill="${col}" opacity="0.9"/>
+             <text x="${cx + 8}" y="${cy + 3}" fill="#cbd5e1" font-size="10">${r.name}</text>`;
+  }
+  svg.innerHTML = html;
+}
+
+async function runRoofline() {
+  const model = document.getElementById('model').value;
+  const gpu = document.getElementById('gpu').value;
+  const ctx = document.getElementById('ctx').value;
+  const batch = document.getElementById('batch').value;
+  const bits = document.getElementById('bits').value;
+  const res = await fetch(`${API}/api/roofline?model=${model}&gpu=${gpu}&ctx=${ctx}&batch=${batch}&bits=${bits}`);
+  const d = await res.json();
+  document.getElementById('roofStats').innerHTML = [
+    ['KV Cache VRAM', `${d.totalKvGiB} GiB`],
+    ['VRAM Saved vs FP16', `${d.vramSavedGiB} GiB`],
+    ['Max Batch Size', `${d.maxBatchSize}`],
+    ['Decode Latency', `${d.decodeMsPerToken} ms/tok`],
+    ['Aggregate Throughput', `${d.aggregateTokPerSec} tok/s`]
+  ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
+document.getElementById('runBtn').addEventListener('click', runBench);
+document.getElementById('roofBtn').addEventListener('click', runRoofline);
+runBench();
+runRoofline();
+</script>
+</body>
+</html>
