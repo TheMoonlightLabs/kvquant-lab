@@ -1,6 +1,6 @@
 {
   "name": "kvquant-lab",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Reproducible KV-Cache & Low-Bit Quantization Benchmark Suite (INT8, INT4, FP4_E2M1, Radix-16 2-slice, KIVI per-channel vs per-token) with decision-flip & roofline modeling.",
   "main": "src/index.mjs",
