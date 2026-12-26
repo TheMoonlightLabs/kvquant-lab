@@ -36,21 +36,125 @@ export const FORMAT_META = {
   radix16_2slice: { bits: 8.0,  label: 'Radix-16 2-Slice INT4',     family: 'bitplane' }
 };
 
-function nearestLevel(val, levels) {
-  let best = levels[0];
-  let bestDist = Math.abs(val - best);
-  for (let i = 1; i < levels.length; i++) {
-    const d = Math.abs(val - levels[i]);
-    if (d < bestDist) {
-      bestDist = d;
-      best = levels[i];
-    }
+function buildMidpoints(levels) {
+  const mids = new Float64Array(levels.length - 1);
+  for (let i = 0; i < mids.length; i++) {
+    mids[i] = 0.5 * (levels[i] + levels[i + 1]);
   }
-  return best;
+  return mids;
+}
+
+const FP4_E2M1_MIDS = buildMidpoints(FP4_E2M1_LEVELS);
+const NF4_MIDS = buildMidpoints(NF4_LEVELS);
+
+function nearestLevelBinary(val, levels, mids) {
+  let lo = 0;
+  let hi = mids.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (val > mids[mid]) lo = mid + 1;
+    else hi = mid;
+  }
+  return levels[lo];
 }
 
 /**
- * Quantize and dequantize a single 1D slice (in-place write to `out`).
+ * Core zero-allocation slice quantizer writing directly into `out[0..len)`.
+ */
+function quantizeSliceInto(values, format, out, len) {
+  if (format === 'fp32') {
+    for (let i = 0; i < len; i++) out[i] = values[i];
+    return;
+  }
+
+  let absMax = 0;
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  for (let i = 0; i < len; i++) {
+    const v = values[i];
+    const av = v < 0 ? -v : v;
+    if (av > absMax) absMax = av;
+    if (v < minVal) minVal = v;
+    if (v > maxVal) maxVal = v;
+  }
+
+  if (absMax < 1e-15) {
+    out.fill(0, 0, len);
+    return;
+  }
+
+  if (format === 'int8_sym') {
+    const scale = absMax / 127.0;
+    const invScale = 127.0 / absMax;
+    for (let i = 0; i < len; i++) {
+      let q = Math.round(values[i] * invScale);
+      if (q > 127) q = 127;
+      else if (q < -127) q = -127;
+      out[i] = q * scale;
+    }
+  } else if (format === 'int4_sym') {
+    const scale = absMax / 7.0;
+    const invScale = 7.0 / absMax;
+    for (let i = 0; i < len; i++) {
+      let q = Math.round(values[i] * invScale);
+      if (q > 7) q = 7;
+      else if (q < -7) q = -7;
+      out[i] = q * scale;
+    }
+  } else if (format === 'int4_holefree') {
+    const span = maxVal - minVal;
+    if (span < 1e-15) {
+      out.fill(minVal, 0, len);
+    } else {
+      const scale = span / 15.0;
+      const invScale = 15.0 / span;
+      for (let i = 0; i < len; i++) {
+        let q = Math.round((values[i] - minVal) * invScale);
+        if (q > 15) q = 15;
+        else if (q < 0) q = 0;
+        out[i] = minVal + q * scale;
+      }
+    }
+  } else if (format === 'fp4_e2m1') {
+    const scale = absMax / 6.0;
+    const invScale = 6.0 / absMax;
+    for (let i = 0; i < len; i++) {
+      out[i] = nearestLevelBinary(values[i] * invScale, FP4_E2M1_LEVELS, FP4_E2M1_MIDS) * scale;
+    }
+  } else if (format === 'nf4') {
+    const scale = absMax;
+    const invScale = 1.0 / absMax;
+    for (let i = 0; i < len; i++) {
+      out[i] = nearestLevelBinary(values[i] * invScale, NF4_LEVELS, NF4_MIDS) * scale;
+    }
+  } else if (format === 'radix16_2slice') {
+    const span = maxVal - minVal;
+    if (span < 1e-15) {
+      out.fill(minVal, 0, len);
+    } else {
+      const scale1 = span / 15.0;
+      const invScale1 = 15.0 / span;
+      const scale2 = scale1 / 16.0;
+      const invScale2 = 16.0 / scale1;
+      for (let i = 0; i < len; i++) {
+        const shifted = values[i] - minVal;
+        let q1 = Math.floor(shifted * invScale1);
+        if (q1 > 15) q1 = 15;
+        else if (q1 < 0) q1 = 0;
+        const rem = shifted - q1 * scale1;
+        let q2 = Math.round(rem * invScale2);
+        if (q2 > 15) q2 = 15;
+        else if (q2 < 0) q2 = 0;
+        out[i] = minVal + q1 * scale1 + q2 * scale2;
+      }
+    }
+  } else {
+    throw new Error(`Unknown quantization format: ${format}`);
+  }
+}
+
+/**
+ * Quantize and dequantize a single 1D slice (returns `{ dequant, sqnrDb }`).
  */
 export function quantizeSlice(values, format) {
   const n = values.length;
@@ -59,81 +163,14 @@ export function quantizeSlice(values, format) {
     out.set(values);
     return { dequant: out, sqnrDb: Infinity };
   }
-
-  let absMax = 0;
-  let minVal = Infinity;
-  let maxVal = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const v = values[i];
-    const av = Math.abs(v);
-    if (av > absMax) absMax = av;
-    if (v < minVal) minVal = v;
-    if (v > maxVal) maxVal = v;
-  }
-
-  if (absMax < 1e-15) {
-    return { dequant: out, sqnrDb: Infinity };
-  }
-
-  if (format === 'int8_sym') {
-    const scale = absMax / 127.0;
-    for (let i = 0; i < n; i++) {
-      const q = Math.max(-127, Math.min(127, Math.round(values[i] / scale)));
-      out[i] = q * scale;
-    }
-  } else if (format === 'int4_sym') {
-    const scale = absMax / 7.0;
-    for (let i = 0; i < n; i++) {
-      const q = Math.max(-7, Math.min(7, Math.round(values[i] / scale)));
-      out[i] = q * scale;
-    }
-  } else if (format === 'int4_holefree') {
-    // Hole-free 16-level asymmetric/offset uniform quantization spanning [minVal, maxVal]
-    const span = maxVal - minVal;
-    if (span < 1e-15) {
-      out.fill(minVal);
-    } else {
-      const scale = span / 15.0;
-      for (let i = 0; i < n; i++) {
-        const q = Math.max(0, Math.min(15, Math.round((values[i] - minVal) / scale)));
-        out[i] = minVal + q * scale;
-      }
-    }
-  } else if (format === 'fp4_e2m1') {
-    const scale = absMax / 6.0;
-    for (let i = 0; i < n; i++) {
-      out[i] = nearestLevel(values[i] / scale, FP4_E2M1_LEVELS) * scale;
-    }
-  } else if (format === 'nf4') {
-    const scale = absMax;
-    for (let i = 0; i < n; i++) {
-      out[i] = nearestLevel(values[i] / scale, NF4_LEVELS) * scale;
-    }
-  } else if (format === 'radix16_2slice') {
-    // 2-slice hole-free Radix-16 INT4: coarse 4-bit plane + residual 4-bit plane (256 effective levels)
-    const span = maxVal - minVal;
-    if (span < 1e-15) {
-      out.fill(minVal);
-    } else {
-      const scale1 = span / 15.0;
-      const scale2 = scale1 / 16.0;
-      for (let i = 0; i < n; i++) {
-        const shifted = values[i] - minVal;
-        const q1 = Math.max(0, Math.min(15, Math.floor(shifted / scale1)));
-        const rem = shifted - q1 * scale1;
-        const q2 = Math.max(0, Math.min(15, Math.round(rem / scale2)));
-        out[i] = minVal + q1 * scale1 + q2 * scale2;
-      }
-    }
-  } else {
-    throw new Error(`Unknown quantization format: ${format}`);
-  }
+  quantizeSliceInto(values, format, out, n);
 
   let sigPow = 0;
   let errPow = 0;
   for (let i = 0; i < n; i++) {
-    sigPow += values[i] * values[i];
-    const e = values[i] - out[i];
+    const v = values[i];
+    sigPow += v * v;
+    const e = v - out[i];
     errPow += e * e;
   }
   const sqnrDb = errPow < 1e-30 ? 120.0 : 10.0 * Math.log10(sigPow / errPow);
@@ -161,21 +198,21 @@ export function quantizeMatrix(matrix, rows, cols, format, axis = 'per_token', g
       for (let c = 0; c < cols; c += gSize) {
         const len = Math.min(gSize, cols - c);
         const slice = matrix.subarray(rowOff + c, rowOff + c + len);
-        const { dequant } = quantizeSlice(slice, format);
-        out.set(dequant, rowOff + c);
+        const outSlice = out.subarray(rowOff + c, rowOff + c + len);
+        quantizeSliceInto(slice, format, outSlice, len);
         numGroups++;
       }
     }
   } else if (axis === 'per_channel') {
     const gSize = groupSize > 0 ? Math.min(groupSize, rows) : rows;
-    const buf = new Float64Array(gSize);
+    const inBuf = new Float64Array(gSize);
+    const outBuf = new Float64Array(gSize);
     for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r += gSize) {
         const len = Math.min(gSize, rows - r);
-        const slice = len === gSize ? buf : new Float64Array(len);
-        for (let i = 0; i < len; i++) slice[i] = matrix[(r + i) * cols + c];
-        const { dequant } = quantizeSlice(slice, format);
-        for (let i = 0; i < len; i++) out[(r + i) * cols + c] = dequant[i];
+        for (let i = 0; i < len; i++) inBuf[i] = matrix[(r + i) * cols + c];
+        quantizeSliceInto(inBuf, format, outBuf, len);
+        for (let i = 0; i < len; i++) out[(r + i) * cols + c] = outBuf[i];
         numGroups++;
       }
     }
