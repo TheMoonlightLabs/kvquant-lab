@@ -466,11 +466,11 @@ function modelRoofline({
 // ---------------------------------------------------------------------------
 
 const SERVICE_NAME = 'kvquant-lab';
-const SERVICE_VERSION = '1.1.0';
+const SERVICE_VERSION = '1.2.0';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type'
 };
 
@@ -499,8 +499,8 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (request.method !== 'GET') {
-      return jsonResponse({ error: 'Method not allowed', allowed: ['GET', 'OPTIONS'] }, 405);
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return jsonResponse({ error: 'Method not allowed', allowed: ['GET', 'POST', 'OPTIONS'] }, 405);
     }
 
     const url = new URL(request.url);
@@ -525,7 +525,8 @@ export default {
           health: '/health',
           bench: '/api/bench?seed=42&seq=128&dim=64&queries=32&outlierScale=8',
           roofline: '/api/roofline?model=llama3-8b&gpu=h100-sxm&ctx=32768&batch=16&bits=4.5',
-          speculative: '/api/speculative?alpha=0.75&k=5&costRatio=0.12'
+          speculative: '/api/speculative?alpha=0.75&k=5&costRatio=0.12',
+          compare: 'POST /api/compare { seed, seqLen, headDim, schemeA, schemeB }'
         },
         limits: {
           seq: [4, 256],
@@ -622,6 +623,44 @@ export default {
         wallClockSpeedup: Number(speedup.toFixed(3)),
         optimalDraftLengthK: bestK,
         optimalSpeedup: Number(bestSpeedup.toFixed(3))
+      });
+    }
+
+    if (pathname === '/api/compare' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON body' }, 400);
+      }
+      const seed = parseNumberParam(body.seed ?? 42, 42, 0, 0xffffffff, true);
+      const seqLen = parseNumberParam(body.seqLen ?? 128, 128, 4, 256, true);
+      const headDim = parseNumberParam(body.headDim ?? 64, 64, 4, 128, true);
+      const numQueries = parseNumberParam(body.numQueries ?? 32, 32, 1, 64, true);
+      const outlierScale = parseNumberParam(body.outlierScale ?? 8.0, 8.0, 1.0, 32.0, false);
+
+      const bench = runAttentionBenchmark({ seed, seqLen, headDim, numQueries, outlierScale });
+      const nameA = String(body.schemeA || 'int4_sym_per_token');
+      const nameB = String(body.schemeB || 'int4_holefree_kivi');
+      const a = bench.results.find(r => r.name === nameA);
+      const b = bench.results.find(r => r.name === nameB);
+      if (!a || !b) {
+        return jsonResponse({
+          error: 'Unknown schemeA or schemeB',
+          validSchemes: bench.results.map(r => r.name)
+        }, 400);
+      }
+      return jsonResponse({
+        meta: bench.meta,
+        schemeA: a,
+        schemeB: b,
+        delta: {
+          keySqnrDb: Number((b.keySqnrDb - a.keySqnrDb).toFixed(2)),
+          valSqnrDb: Number((b.valSqnrDb - a.valSqnrDb).toFixed(2)),
+          top1FlipRate: Number((b.top1FlipRate - a.top1FlipRate).toFixed(4)),
+          effectiveBits: Number((b.effectiveBits - a.effectiveBits).toFixed(2)),
+          outputCosineSim: Number((b.outputCosineSim - a.outputCosineSim).toFixed(6))
+        }
       });
     }
 
