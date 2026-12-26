@@ -108,6 +108,17 @@
       <div class="stat-row" id="roofStats"></div>
     </section>
   </div>
+
+  <section class="card">
+    <h2>4. Speculative Decoding Speedup &amp; Optimal Draft Length (K*) — TorchSpec (arXiv:2612.40677)</h2>
+    <div class="controls">
+      <label>Acceptance Rate (α) <input id="specAlpha" type="number" value="0.75" min="0.05" max="0.99" step="0.05" /></label>
+      <label>Draft Length (K) <input id="specK" type="number" value="5" min="1" max="16" /></label>
+      <label>Draft/Target Cost Ratio <input id="specCost" type="number" value="0.12" min="0.01" max="1.0" step="0.02" /></label>
+      <button id="specBtn">Compute Speedup</button>
+    </div>
+    <div class="stat-row" id="specStats"></div>
+  </section>
 </main>
 
 <footer>
@@ -194,10 +205,26 @@ async function runRoofline() {
   ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
 }
 
+async function runSpec() {
+  const alpha = document.getElementById('specAlpha').value;
+  const k = document.getElementById('specK').value;
+  const cost = document.getElementById('specCost').value;
+  const res = await fetch(`${API}/api/speculative?alpha=${alpha}&k=${k}&costRatio=${cost}`);
+  const d = await res.json();
+  document.getElementById('specStats').innerHTML = [
+    ['Expected Tok/Step', `${d.expectedTokensPerStep}`],
+    ['Wall-Clock Speedup', `${d.wallClockSpeedup}x`],
+    ['Optimal Draft K*', `${d.optimalDraftLengthK}`],
+    ['Optimal Speedup', `${d.optimalSpeedup}x`]
+  ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
 document.getElementById('runBtn').addEventListener('click', runBench);
 document.getElementById('roofBtn').addEventListener('click', runRoofline);
+document.getElementById('specBtn').addEventListener('click', runSpec);
 runBench();
 runRoofline();
+runSpec();
 </script>
 </body>
 </html>
