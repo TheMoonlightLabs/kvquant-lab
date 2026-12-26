@@ -466,7 +466,7 @@ function modelRoofline({
 // ---------------------------------------------------------------------------
 
 const SERVICE_NAME = 'kvquant-lab';
-const SERVICE_VERSION = '1.0.0';
+const SERVICE_VERSION = '1.1.0';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -524,7 +524,8 @@ export default {
         endpoints: {
           health: '/health',
           bench: '/api/bench?seed=42&seq=128&dim=64&queries=32&outlierScale=8',
-          roofline: '/api/roofline?model=llama3-8b&gpu=h100-sxm&ctx=32768&batch=16&bits=4.5'
+          roofline: '/api/roofline?model=llama3-8b&gpu=h100-sxm&ctx=32768&batch=16&bits=4.5',
+          speculative: '/api/speculative?alpha=0.75&k=5&costRatio=0.12'
         },
         limits: {
           seq: [4, 256],
@@ -588,6 +589,40 @@ export default {
         effectiveBits
       });
       return jsonResponse(roofline);
+    }
+
+    if (pathname === '/api/speculative') {
+      const q = url.searchParams;
+      const alpha = parseNumberParam(q.get('alpha'), 0.75, 0.05, 0.99, false);
+      const k = parseNumberParam(q.get('k'), 5, 1, 16, true);
+      const costRatio = parseNumberParam(q.get('costRatio'), 0.12, 0.01, 1.0, false);
+
+      const expectedTokens = (1 - Math.pow(alpha, k + 1)) / (1 - alpha);
+      const stepCost = k * costRatio + 1.0;
+      const speedup = expectedTokens / stepCost;
+
+      let bestK = 1;
+      let bestSpeedup = 0;
+      for (let cand = 1; cand <= 16; cand++) {
+        const et = (1 - Math.pow(alpha, cand + 1)) / (1 - alpha);
+        const sp = et / (cand * costRatio + 1.0);
+        if (sp > bestSpeedup) {
+          bestSpeedup = sp;
+          bestK = cand;
+        }
+      }
+
+      return jsonResponse({
+        model: 'speculative-decoding-analytical',
+        reference: 'arXiv:2612.40677v1 (TorchSpec) & Leviathan et al.',
+        alpha,
+        draftLengthK: k,
+        draftToTargetCostRatio: costRatio,
+        expectedTokensPerStep: Number(expectedTokens.toFixed(3)),
+        wallClockSpeedup: Number(speedup.toFixed(3)),
+        optimalDraftLengthK: bestK,
+        optimalSpeedup: Number(bestSpeedup.toFixed(3))
+      });
     }
 
     return jsonResponse({ error: 'Not found', path: pathname }, 404);
