@@ -466,7 +466,7 @@ function modelRoofline({
 // ---------------------------------------------------------------------------
 
 const SERVICE_NAME = 'kvquant-lab';
-const SERVICE_VERSION = '1.2.0';
+const SERVICE_VERSION = '1.2.1';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -513,6 +513,24 @@ export default {
         status: 'ok',
         service: SERVICE_NAME,
         version: SERVICE_VERSION
+      });
+    }
+
+    if (pathname === '/openapi.json') {
+      return jsonResponse({
+        openapi: '3.1.0',
+        info: {
+          title: 'KVQuant-Lab API',
+          version: SERVICE_VERSION,
+          description: 'Deterministic KV-cache quantization benchmark, HBM roofline, speculative decoding & side-by-side comparison API.'
+        },
+        paths: {
+          '/health': { get: { summary: 'Health check', responses: { '200': { description: 'OK' } } } },
+          '/api/bench': { get: { summary: 'Run 9-scheme deterministic KV-cache quantization benchmark', responses: { '200': { description: 'Benchmark results' } } } },
+          '/api/roofline': { get: { summary: 'Analytical HBM roofline & VRAM model', responses: { '200': { description: 'Roofline metrics' } } } },
+          '/api/speculative': { get: { summary: 'Speculative decoding speedup & optimal draft length K*', responses: { '200': { description: 'Speedup metrics' } } } },
+          '/api/compare': { post: { summary: 'Side-by-side comparison of two quantization schemes', responses: { '200': { description: 'Delta comparison' } } } }
+        }
       });
     }
 
