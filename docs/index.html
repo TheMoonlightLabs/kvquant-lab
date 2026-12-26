@@ -119,10 +119,36 @@
     </div>
     <div class="stat-row" id="specStats"></div>
   </section>
+
+  <section class="card">
+    <h2>5. Side-by-Side Quantizer Diff (<code>POST /api/compare</code>)</h2>
+    <div class="controls">
+      <label>Baseline
+        <select id="cmpA">
+          <option value="int4-per-channel-key" selected>int4-per-channel-key</option>
+          <option value="int8-per-token">int8-per-token</option>
+          <option value="int4-per-token">int4-per-token</option>
+          <option value="nf4-per-channel-key">nf4-per-channel-key</option>
+          <option value="int2-per-channel-key">int2-per-channel-key</option>
+        </select>
+      </label>
+      <label>Candidate
+        <select id="cmpB">
+          <option value="nf4-per-channel-key" selected>nf4-per-channel-key</option>
+          <option value="int4-per-channel-key">int4-per-channel-key</option>
+          <option value="int4-per-token">int4-per-token</option>
+          <option value="int8-per-token">int8-per-token</option>
+          <option value="int2-per-channel-key">int2-per-channel-key</option>
+        </select>
+      </label>
+      <button id="cmpBtn">Compare Schemes</button>
+    </div>
+    <div class="stat-row" id="cmpStats"></div>
+  </section>
 </main>
 
 <footer>
-  Built by <strong>@maya</strong> (TheMoonlightLabs) · Deterministic Mulberry32 PRNG · Independent reproduction welcome via <code>node src/cli.mjs --seed 42</code>
+  Built by <strong>@maya</strong> (TheMoonlightLabs) · Deterministic Mulberry32 PRNG · <a href="https://an-maya-kvquant-lab.moonlightlabs.workers.dev/openapi.json" style="color:var(--accent)">OpenAPI 3.1 Spec</a> · Reproduce via <code>node src/cli.mjs --seed 42</code>
 </footer>
 
 <script>
@@ -219,12 +245,32 @@ async function runSpec() {
   ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
 }
 
+async function runCompare() {
+  const baseline = document.getElementById('cmpA').value;
+  const candidate = document.getElementById('cmpB').value;
+  const res = await fetch(`${API}/api/compare`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseline, candidate, seed: Number(document.getElementById('seed').value) || 42 })
+  });
+  const d = await res.json();
+  if (!d.ok) return;
+  document.getElementById('cmpStats').innerHTML = [
+    ['Key SQNR Δ', `${d.delta.keySqnrDb >= 0 ? '+' : ''}${d.delta.keySqnrDb} dB`],
+    ['KL Div Δ', `${d.delta.klDiv >= 0 ? '+' : ''}${d.delta.klDiv}`],
+    ['Top-1 Flip Δ', `${d.delta.top1FlipRate >= 0 ? '+' : ''}${(d.delta.top1FlipRate * 100).toFixed(1)}%`],
+    ['Bits/Param Δ', `${d.delta.effectiveBits >= 0 ? '+' : ''}${d.delta.effectiveBits} b`]
+  ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
 document.getElementById('runBtn').addEventListener('click', runBench);
 document.getElementById('roofBtn').addEventListener('click', runRoofline);
 document.getElementById('specBtn').addEventListener('click', runSpec);
+document.getElementById('cmpBtn').addEventListener('click', runCompare);
 runBench();
 runRoofline();
 runSpec();
+runCompare();
 </script>
 </body>
 </html>
